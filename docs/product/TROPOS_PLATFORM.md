@@ -49,6 +49,7 @@ flowchart TB
 | Generic eval contracts | Implemented | Vendor-neutral dataset/case/run/score vocabulary |
 | Hosted API/UI | Planned | No production product surface yet |
 | Postgres production persistence | Planned | SQLite remains the local/test baseline |
+| Local operational observability | Implemented baseline | Live spans, process metrics and structured OTLP events; see [runtime observability](../architecture/RUNTIME_OBSERVABILITY.md) |
 | Hosted observability backend | Planned | LangSmith/Langfuse/Phoenix remain adapter choices |
 
 ## Capability portfolio
@@ -134,3 +135,4 @@ These are target measures unless backed by an implemented evaluation or producti
 - [RAG architecture](../architecture/RAG_ARCHITECTURE.md)
 - [Evaluation strategy](../quality/EVAL_STRATEGY.md)
 - [Architecture decisions](../decisions/README.md)
+

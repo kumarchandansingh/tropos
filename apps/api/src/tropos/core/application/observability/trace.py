@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from typing import Protocol
 
 TraceScalar = str | int | float | bool | None
@@ -96,10 +97,11 @@ class JsonlTraceSink:
 
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
+        self._lock = Lock()
 
     def write(self, trace: RuntimeTrace) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         snapshot = trace.snapshot()
         snapshot["recorded_at"] = datetime.now(UTC).isoformat()
-        with self._path.open("a", encoding="utf-8") as handle:
+        with self._lock, self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(snapshot, separators=(",", ":")) + "\n")

@@ -72,8 +72,13 @@ def test_no_evidence_creates_real_nested_spans_and_preserves_jsonl_contract() ->
     assert result.outcome is ResolveOutcome.RETRIEVAL_ABSTAINED
     assert sink.traces[0].outcome == "RETRIEVAL_ABSTAINED"
     spans = exporter.get_finished_spans()
-    assert [span.name for span in spans] == ["resolve.retrieval", "resolve.request"]
-    child, parent = spans
+    assert [span.name for span in spans] == [
+        "resolve.retrieval",
+        "resolve.retrieval_gate",
+        "resolve.request",
+    ]
+    child, gate, parent = spans
+    assert gate.parent is not None and gate.parent.span_id == parent.context.span_id
     assert child.parent is not None
     assert child.parent.span_id == parent.context.span_id
     assert parent.end_time is not None and parent.start_time is not None
@@ -94,6 +99,8 @@ def test_retrieval_failure_is_error_span_without_exception_message() -> None:
     child, parent = exporter.get_finished_spans()
     assert child.status.status_code is StatusCode.ERROR
     assert parent.status.status_code is StatusCode.ERROR
+    assert parent.status.description is None
+    assert child.status.description is None
     assert child.attributes is not None
     assert child.attributes["tropos.error_type"] == "RuntimeError"
     assert "sensitive retrieval failure" not in str(child.attributes)

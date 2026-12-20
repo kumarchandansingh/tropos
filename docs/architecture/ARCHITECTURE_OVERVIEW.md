@@ -107,6 +107,7 @@ Domain and application policy do not depend on database sessions, model SDKs, we
 | External enterprise connectors/sync | Gmail/SharePoint/Jira/etc. durable synchronization | Planned |
 | Human approval lifecycle | Review/approve/publish operational artifacts | Planned |
 | Case classification / NBA | Live service-resolution intelligence | Planned |
+| Local operational telemetry | Process-owned traces, metrics, structured events and optional OTLP Collector export | Implemented baseline; durable backend pending |
 | Hosted observability/eval adapter | LangSmith/Langfuse/Phoenix/etc. | Planned |
 
 ## Ingestion path
@@ -289,3 +290,4 @@ Changes to these guarantees should be captured through an ADR.
 - [Knowledge Article architecture](KNOWLEDGE_ARTICLE.md)
 - [Evaluation contracts](EVALUATION_CONTRACTS.md)
 - [Architecture decisions](../decisions/README.md)
+

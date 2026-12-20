@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from tropos.capabilities.resolve.domain.evidence_sufficiency import EvidenceSet
 from tropos.capabilities.resolve.domain.runtime import GroundedAnswer
+from tropos.core.application.observability.trace import LiveSpanRecorder
 from tropos.core.application.ports.llm import (
     LLMInvocationMetadata,
     LLMPort,
@@ -45,8 +47,9 @@ Every citation alias must refer to evidence supplied in this request.
 class LLMGroundedAnswerGenerator:
     PROMPT_VERSION = "resolve-grounded-answer-v1"
 
-    def __init__(self, llm: LLMPort) -> None:
+    def __init__(self, llm: LLMPort, *, live_spans: LiveSpanRecorder | None = None) -> None:
         self._llm = llm
+        self._live_spans = live_spans
 
     def generate(self, evidence_set: EvidenceSet) -> GeneratedGroundedAnswer:
         evidence_text = "\n\n".join(f"[{item.alias}] {item.text}" for item in evidence_set.items)
@@ -63,22 +66,28 @@ class LLMGroundedAnswerGenerator:
             )
         )
 
-        aliases = tuple(dict.fromkeys(alias.strip() for alias in completion.value.citations))
-        if any(not alias for alias in aliases):
-            raise CitationResolutionError("citation aliases must not be blank")
-        if not aliases:
-            raise CitationResolutionError("grounded answer requires at least one citation")
-
-        by_alias = {item.alias: item.reference for item in evidence_set.items}
-        unknown = tuple(alias for alias in aliases if alias not in by_alias)
-        if unknown:
-            raise CitationResolutionError(
-                f"model emitted unknown evidence citation(s): {', '.join(unknown)}"
-            )
-
-        answer = GroundedAnswer(
-            text=completion.value.answer.strip(),
-            citation_aliases=aliases,
-            citations=tuple(by_alias[alias] for alias in aliases),
+        operation = (
+            self._live_spans.span("resolve.citation_validation")
+            if self._live_spans is not None
+            else nullcontext()
         )
+        with operation:
+            aliases = tuple(dict.fromkeys(alias.strip() for alias in completion.value.citations))
+            if any(not alias for alias in aliases):
+                raise CitationResolutionError("citation aliases must not be blank")
+            if not aliases:
+                raise CitationResolutionError("grounded answer requires at least one citation")
+
+            by_alias = {item.alias: item.reference for item in evidence_set.items}
+            unknown = tuple(alias for alias in aliases if alias not in by_alias)
+            if unknown:
+                raise CitationResolutionError(
+                    f"model emitted unknown evidence citation(s): {', '.join(unknown)}"
+                )
+
+            answer = GroundedAnswer(
+                text=completion.value.answer.strip(),
+                citation_aliases=aliases,
+                citations=tuple(by_alias[alias] for alias in aliases),
+            )
         return GeneratedGroundedAnswer(answer=answer, invocation=completion.metadata)
