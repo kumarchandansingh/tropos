@@ -19,7 +19,8 @@ from tropos.capabilities.resolve.domain.runtime import ResolveOutcome, RuntimeRe
 from tropos.core.adapters.chunking.deterministic import DeterministicKnowledgeChunker
 from tropos.core.adapters.llm.groq import build_default_groq_llm
 from tropos.core.adapters.normalization.deterministic import DeterministicKnowledgeNormalizer
-from tropos.core.adapters.observability.runtime import build_live_span_recorder
+from tropos.core.adapters.observability.providers import ObservedLLM
+from tropos.core.adapters.observability.runtime import RuntimeTelemetry
 from tropos.core.adapters.parsing.deterministic import DeterministicKnowledgeParser
 from tropos.core.adapters.persistence.sqlite import SQLiteIngestionStore
 from tropos.core.adapters.retrieval.sqlite_fts import SQLiteFtsKnowledgeRetriever
@@ -252,13 +253,14 @@ def main() -> int:
 
     try:
         if arguments.command == "ingest":
-            result = ingest_local_file(
-                file_path=arguments.file,
-                database_path=arguments.database,
-                tenant_id=arguments.tenant,
-                groups=tuple(arguments.group),
-                knowledge_id=arguments.knowledge_id,
-            )
+            with RuntimeTelemetry() as telemetry, telemetry.span("cli.ingest"):
+                result = ingest_local_file(
+                    file_path=arguments.file,
+                    database_path=arguments.database,
+                    tenant_id=arguments.tenant,
+                    groups=tuple(arguments.group),
+                    knowledge_id=arguments.knowledge_id,
+                )
             print(json.dumps(_result_payload(result, arguments.database), indent=2))
             return 3 if result.outcome is IngestionOutcome.REBASELINE_REQUIRED else 0
 
@@ -269,30 +271,36 @@ def main() -> int:
                 tenant_id=arguments.tenant,
                 groups=groups,
             )
-            retrieval = build_runtime_retrieval(
-                database_path=database,
-                strategy=RetrievalStrategy(arguments.retrieval_strategy),
-                embedding_settings=load_embedding_runtime_settings(),
-                materialize_missing=False,
-            )
-            settings = load_llm_runtime_settings()
-            model = build_default_groq_llm(settings)
-            runtime = ResolveQuestion(
-                retriever=retrieval.retriever,
-                sufficiency_judge=LLMEvidenceSufficiencyJudge(model),
-                answer_generator=LLMGroundedAnswerGenerator(model),
-                trace_sink=JsonlTraceSink(arguments.trace_file),
-                live_spans=build_live_span_recorder(),
-            )
-            resolved = runtime.execute(
-                RuntimeRequest(
-                    request_id=f"request_{uuid4().hex}",
-                    query=arguments.query,
-                    access=access,
-                    retrieval_limit=arguments.limit,
-                    retrieval_threshold=arguments.retrieval_threshold,
+            with RuntimeTelemetry() as telemetry:
+                retrieval = build_runtime_retrieval(
+                    database_path=database,
+                    strategy=RetrievalStrategy(arguments.retrieval_strategy),
+                    embedding_settings=load_embedding_runtime_settings(),
+                    materialize_missing=False,
+                    telemetry=telemetry,
                 )
-            )
+                settings = load_llm_runtime_settings()
+                model = build_default_groq_llm(settings)
+                runtime = ResolveQuestion(
+                    retriever=retrieval.retriever,
+                    sufficiency_judge=LLMEvidenceSufficiencyJudge(
+                        ObservedLLM(model, telemetry, role="sufficiency")
+                    ),
+                    answer_generator=LLMGroundedAnswerGenerator(
+                        ObservedLLM(model, telemetry, role="generation"), live_spans=telemetry
+                    ),
+                    trace_sink=telemetry.trace_sink(JsonlTraceSink(arguments.trace_file)),
+                    live_spans=telemetry,
+                )
+                resolved = runtime.execute(
+                    RuntimeRequest(
+                        request_id=f"request_{uuid4().hex}",
+                        query=arguments.query,
+                        access=access,
+                        retrieval_limit=arguments.limit,
+                        retrieval_threshold=arguments.retrieval_threshold,
+                    )
+                )
 
             payload: dict[str, object] = {
                 "trace_id": resolved.trace_id,
@@ -350,10 +358,12 @@ def main() -> int:
             return 0
 
         if arguments.command == "embeddings" and arguments.embeddings_command == "materialize":
-            materialization_result = materialize_runtime_embeddings(
-                database_path=arguments.database.expanduser().resolve(),
-                settings=load_embedding_runtime_settings(),
-            )
+            with RuntimeTelemetry() as telemetry, telemetry.span("cli.materialize"):
+                materialization_result = materialize_runtime_embeddings(
+                    database_path=arguments.database.expanduser().resolve(),
+                    settings=load_embedding_runtime_settings(),
+                    telemetry=telemetry,
+                )
             print(
                 json.dumps(
                     {
@@ -380,16 +390,19 @@ def main() -> int:
             return 0
 
         if arguments.command == "models" and arguments.models_command == "test":
-            settings = load_llm_runtime_settings()
-            model = build_default_groq_llm(settings)
-            completion = model.complete_text(
-                TextCompletionRequest(
-                    system_prompt="You are a connectivity probe. Reply only with OK.",
-                    user_prompt="Tropos model connection health check.",
-                    prompt_version="model-connection-health-v1",
-                    max_output_tokens=256,
+            with RuntimeTelemetry() as telemetry:
+                settings = load_llm_runtime_settings()
+                observed_model = ObservedLLM(
+                    build_default_groq_llm(settings), telemetry, role="connectivity"
                 )
-            )
+                completion = observed_model.complete_text(
+                    TextCompletionRequest(
+                        system_prompt="You are a connectivity probe. Reply only with OK.",
+                        user_prompt="Tropos model connection health check.",
+                        prompt_version="model-connection-health-v1",
+                        max_output_tokens=256,
+                    )
+                )
             metadata = completion.metadata
             print(
                 json.dumps(

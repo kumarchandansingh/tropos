@@ -164,3 +164,8 @@ Durable architecture choices belong in an ADR. Capability-specific mechanics bel
 - [Decision register](../decisions/README.md)
 - [Engineering decision and trade-off register](../learning/DECISION_TRADEOFFS.md)
 - [Evaluation strategy](../quality/EVAL_STRATEGY.md)
+
+
+## OBS-103A — Operational telemetry baseline
+
+Process-owned OpenTelemetry runtime adds real operation counters and duration histograms, provider token-usage coverage, structured correlation events, local process metrics and a three-signal Collector smoke. The PLAT-100 package baseline is the code dependency; workstation acceptance remains open. The synthetic wire acceptance is separate from hosted monitoring, real-provider connectivity, cost estimation and AI-quality evaluation. See [runtime observability](../architecture/RUNTIME_OBSERVABILITY.md) for contracts and acceptance.

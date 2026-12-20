@@ -8,6 +8,8 @@ from pathlib import Path
 from tropos.core.adapters.embeddings.ollama import OllamaEmbeddingProvider
 from tropos.core.adapters.embeddings.openai import OpenAIEmbeddingProvider
 from tropos.core.adapters.embeddings.sqlite import SQLiteEmbeddingRepository
+from tropos.core.adapters.observability.providers import ObservedEmbeddingProvider
+from tropos.core.adapters.observability.runtime import RuntimeTelemetry
 from tropos.core.adapters.retrieval.exact_vector import ExactVectorKnowledgeRetriever
 from tropos.core.adapters.retrieval.hybrid_rrf import HybridRrfKnowledgeRetriever
 from tropos.core.adapters.retrieval.sqlite_fts import SQLiteFtsKnowledgeRetriever
@@ -45,8 +47,11 @@ def materialize_runtime_embeddings(
     *,
     database_path: str | Path,
     settings: EmbeddingRuntimeSettings,
+    telemetry: RuntimeTelemetry | None = None,
 ) -> EmbeddingMaterializationResult:
     provider = _embedding_provider(settings)
+    if telemetry is not None:
+        provider = ObservedEmbeddingProvider(provider, telemetry)
     repository = SQLiteEmbeddingRepository(database_path)
     return MaterializeEmbeddings(
         provider=provider,
@@ -60,12 +65,15 @@ def build_runtime_retrieval(
     strategy: RetrievalStrategy,
     embedding_settings: EmbeddingRuntimeSettings,
     materialize_missing: bool = False,
+    telemetry: RuntimeTelemetry | None = None,
 ) -> RetrievalRuntime:
     lexical = SQLiteFtsKnowledgeRetriever(database_path)
     if strategy is RetrievalStrategy.BM25:
         return RetrievalRuntime(retriever=lexical, materialization=None)
 
     provider = _embedding_provider(embedding_settings)
+    if telemetry is not None:
+        provider = ObservedEmbeddingProvider(provider, telemetry)
     repository = SQLiteEmbeddingRepository(database_path)
     materialization = (
         MaterializeEmbeddings(provider=provider, repository=repository).execute()

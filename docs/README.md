@@ -63,6 +63,7 @@ Architecture documents describe the system as it exists now. They do not present
 - [Evaluation contracts](architecture/EVALUATION_CONTRACTS.md)
 - [Evaluation experiments](architecture/EVALUATION_EXPERIMENTS.md)
 - [Evaluation runs](architecture/EVALUATION_RUNS.md)
+- [Runtime observability](architecture/RUNTIME_OBSERVABILITY.md)
 
 ### Architecture decisions
 

@@ -598,3 +598,24 @@ def test_web_startup_rejects_same_database_and_trace_path(tmp_path: Path) -> Non
         assert "different paths" in str(exc)
     else:
         raise AssertionError("database and trace paths must not overlap")
+
+
+def test_web_can_inspect_old_trace_beyond_recent_summary_limit(tmp_path: Path) -> None:
+    path = tmp_path / "traces.jsonl"
+    path.write_text(
+        "".join(
+            json.dumps({"trace_id": f"trace_{i}", "outcome": "ANSWERED", "spans": []}) + "\n"
+            for i in range(205)
+        ),
+        encoding="utf-8",
+    )
+    server, base, thread = _start_server(tmp_path)
+    try:
+        _, data = _read_json(Request(base + "/api/traces/trace_0"))
+        assert data["trace_id"] == "trace_0"
+        _, recent = _read_json(Request(base + "/api/observability"))
+        assert len(cast(list[object], recent["traces"])) == 200
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+        server.server_close()

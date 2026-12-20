@@ -9,6 +9,8 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+from collections import deque
+from collections.abc import Iterator
 from contextlib import closing
 from hashlib import sha256
 from http import HTTPStatus
@@ -30,7 +32,8 @@ from tropos.capabilities.resolve.domain.runtime import ResolveOutcome, ResolveRe
 from tropos.core.adapters.chunking.deterministic import DeterministicKnowledgeChunker
 from tropos.core.adapters.llm.groq import build_default_groq_llm
 from tropos.core.adapters.normalization.deterministic import DeterministicKnowledgeNormalizer
-from tropos.core.adapters.observability.runtime import build_live_span_recorder
+from tropos.core.adapters.observability.providers import ObservedLLM
+from tropos.core.adapters.observability.runtime import RuntimeTelemetry
 from tropos.core.adapters.parsing.deterministic import DeterministicKnowledgeParser
 from tropos.core.adapters.persistence.sqlite import SQLiteIngestionStore
 from tropos.core.adapters.retrieval.sqlite_fts import SQLiteFtsKnowledgeRetriever
@@ -41,7 +44,7 @@ from tropos.core.application.ingestion.ingest_from_source import (
 )
 from tropos.core.application.ingestion.ingest_knowledge import IngestKnowledge
 from tropos.core.application.ingestion.run_state import IngestionOutcome, IngestionResult
-from tropos.core.application.observability.trace import JsonlTraceSink
+from tropos.core.application.observability.trace import JsonlTraceSink, TraceSink
 from tropos.core.application.retrieval.models import RetrievalAccessContext
 from tropos.core.domain.access import AccessPolicy, AccessScope
 from tropos.core.retrieval_runtime import (
@@ -362,25 +365,25 @@ def _resolve_payload(result: ResolveResult) -> dict[str, object]:
     return payload
 
 
-def _read_traces(path: Path, *, limit: int = 100) -> list[dict[str, object]]:
+def _iter_traces(path: Path) -> Iterator[dict[str, object]]:
     if not path.exists():
-        return []
-    traces: list[dict[str, object]] = []
+        return
     with path.open("r", encoding="utf-8") as handle:
-        for line in reversed(handle.readlines()):
+        for line in handle:
             try:
                 parsed = json.loads(line)
             except json.JSONDecodeError:
                 continue
             if isinstance(parsed, dict):
-                traces.append(cast(dict[str, object], parsed))
-            if len(traces) >= limit:
-                break
-    return traces
+                yield cast(dict[str, object], parsed)
+
+
+def _read_traces(path: Path, *, limit: int = 100) -> list[dict[str, object]]:
+    return list(reversed(deque(_iter_traces(path), maxlen=limit)))
 
 
 def _read_trace(path: Path, trace_id: str) -> dict[str, object] | None:
-    return next((trace for trace in _read_traces(path) if trace.get("trace_id") == trace_id), None)
+    return next((trace for trace in _iter_traces(path) if trace.get("trace_id") == trace_id), None)
 
 
 def _span_by_name(trace: dict[str, object], name: str) -> dict[str, object] | None:
@@ -485,24 +488,30 @@ def _observability_payload(path: Path) -> dict[str, object]:
 
 def _build_runtime(
     database: Path,
-    trace_file: Path,
+    trace_sink: TraceSink,
     *,
     retrieval_strategy: RetrievalStrategy,
+    telemetry: RuntimeTelemetry,
 ) -> ResolveQuestion:
     retrieval = build_runtime_retrieval(
         database_path=database,
         strategy=retrieval_strategy,
         embedding_settings=load_embedding_runtime_settings(),
         materialize_missing=False,
+        telemetry=telemetry,
     )
     settings = load_llm_runtime_settings()
     model = build_default_groq_llm(settings)
     return ResolveQuestion(
         retriever=retrieval.retriever,
-        sufficiency_judge=LLMEvidenceSufficiencyJudge(model),
-        answer_generator=LLMGroundedAnswerGenerator(model),
-        trace_sink=JsonlTraceSink(trace_file),
-        live_spans=build_live_span_recorder(),
+        sufficiency_judge=LLMEvidenceSufficiencyJudge(
+            ObservedLLM(model, telemetry, role="sufficiency")
+        ),
+        answer_generator=LLMGroundedAnswerGenerator(
+            ObservedLLM(model, telemetry, role="generation"), live_spans=telemetry
+        ),
+        trace_sink=trace_sink,
+        live_spans=telemetry,
     )
 
 
@@ -609,6 +618,15 @@ class TroposThreadingHTTPServer(ThreadingHTTPServer):
     """Typed local-only HTTP server carrying the process session token."""
 
     tropos_session_token: str
+    telemetry: RuntimeTelemetry
+    daemon_threads = False
+
+    def server_close(self) -> None:
+        try:
+            super().server_close()
+        finally:
+            if hasattr(self, "telemetry"):
+                self.telemetry.close()
 
 
 def build_server(
@@ -636,9 +654,12 @@ def build_server(
     except (OSError, sqlite3.DatabaseError, RuntimeError) as exc:
         raise RuntimeError("Unable to initialize the local database or trace sink.") from exc
     request_token = session_token or secrets.token_urlsafe(32)
+    telemetry = RuntimeTelemetry()
+    trace_sink = telemetry.trace_sink(JsonlTraceSink(trace_file))
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "TroposLocal/0.1"
+        timeout = 30
 
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -777,6 +798,9 @@ def build_server(
                 status, payload = _local_readiness(database, trace_file)
                 self._send_json(status, payload)
                 return
+            if parsed.path == "/api/metrics":
+                self._send_json(HTTPStatus.OK, telemetry.snapshot())
+                return
             if parsed.path == "/api/observability":
                 self._send_json(HTTPStatus.OK, _observability_payload(trace_file))
                 return
@@ -841,10 +865,12 @@ def build_server(
 
             if parsed.path == "/api/embeddings/materialize":
                 try:
-                    materialized = materialize_runtime_embeddings(
-                        database_path=database,
-                        settings=load_embedding_runtime_settings(),
-                    )
+                    with telemetry.span("web.materialize"):
+                        materialized = materialize_runtime_embeddings(
+                            database_path=database,
+                            settings=load_embedding_runtime_settings(),
+                            telemetry=telemetry,
+                        )
                 except (ValueError, OSError, RuntimeError) as exc:
                     self._error(
                         HTTPStatus.BAD_GATEWAY,
@@ -879,7 +905,10 @@ def build_server(
                     return
                 try:
                     safe_name = _safe_upload_name(filename)
-                    with TemporaryDirectory(prefix="tropos-upload-") as temporary:
+                    with (
+                        telemetry.span("web.ingest"),
+                        TemporaryDirectory(prefix="tropos-upload-") as temporary,
+                    ):
                         staged = Path(temporary) / safe_name
                         staged.write_bytes(body)
                         result = _ingest_file(
@@ -911,11 +940,13 @@ def build_server(
                         threshold,
                         retrieval_strategy,
                     ) = _coerce_resolve_request(decoded)
-                    runtime = _build_runtime(
-                        database,
-                        trace_file,
-                        retrieval_strategy=retrieval_strategy,
-                    )
+                    with telemetry.span("resolve.bootstrap"):
+                        runtime = _build_runtime(
+                            database,
+                            trace_sink,
+                            retrieval_strategy=retrieval_strategy,
+                            telemetry=telemetry,
+                        )
                     resolved = runtime.execute(
                         RuntimeRequest(
                             request_id=f"request_{uuid4().hex}",
@@ -957,7 +988,12 @@ def build_server(
 
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
 
-    server = TroposThreadingHTTPServer((host, port), Handler)
+    try:
+        server = TroposThreadingHTTPServer((host, port), Handler)
+    except BaseException:
+        telemetry.close()
+        raise
+    server.telemetry = telemetry
     server.tropos_session_token = request_token
     return server
 

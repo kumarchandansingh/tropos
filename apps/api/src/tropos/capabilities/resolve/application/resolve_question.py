@@ -69,32 +69,49 @@ class ResolveQuestion:
 
     def execute(self, request: RuntimeRequest) -> ResolveResult:
         with self._operation("resolve.request"):
-            return self._execute_with_trace(request)
+            started = perf_counter()
+            trace_id = f"trace_{uuid4().hex}"
+            runtime_config_fingerprint = sha256(
+                (
+                    f"{self._retriever.strategy_version}|"
+                    f"limit={request.retrieval_limit}|"
+                    f"threshold={request.retrieval_threshold!r}"
+                ).encode()
+            ).hexdigest()
+            spans: list[TraceSpan] = [
+                TraceSpan(
+                    name="resolve.request",
+                    status="OK",
+                    attributes={
+                        "request_id": request.request_id,
+                        "query_fingerprint": sha256(request.query.encode()).hexdigest(),
+                        "tenant_id": request.access.tenant_id,
+                        "group_count": len(request.access.groups),
+                        "retrieval_limit": request.retrieval_limit,
+                        "runtime_config_fingerprint": runtime_config_fingerprint,
+                    },
+                )
+            ]
 
-    def _execute_with_trace(self, request: RuntimeRequest) -> ResolveResult:
-        trace_id = f"trace_{uuid4().hex}"
-        runtime_config_fingerprint = sha256(
-            (
-                f"{self._retriever.strategy_version}|"
-                f"limit={request.retrieval_limit}|"
-                f"threshold={request.retrieval_threshold!r}"
-            ).encode()
-        ).hexdigest()
-        spans: list[TraceSpan] = [
-            TraceSpan(
-                name="resolve.request",
-                status="OK",
-                attributes={
-                    "request_id": request.request_id,
-                    "query_fingerprint": sha256(request.query.encode()).hexdigest(),
-                    "tenant_id": request.access.tenant_id,
-                    "group_count": len(request.access.groups),
-                    "retrieval_limit": request.retrieval_limit,
-                    "runtime_config_fingerprint": runtime_config_fingerprint,
-                },
-            )
-        ]
+            try:
+                result = self._execute_with_trace(request, trace_id, spans)
+            except Exception as exc:
+                if not any(span.status == "ERROR" for span in spans):
+                    spans.append(
+                        TraceSpan(
+                            name="resolve.runtime",
+                            status="ERROR",
+                            attributes={"error_type": type(exc).__name__},
+                        )
+                    )
+                self._finalize_trace(trace_id, request, spans, "RUNTIME_FAILED", started)
+                raise
+            self._finalize_trace(trace_id, request, spans, result.outcome.value, started)
+            return result
 
+    def _execute_with_trace(
+        self, request: RuntimeRequest, trace_id: str, spans: list[TraceSpan]
+    ) -> ResolveResult:
         retrieval_started = perf_counter()
         try:
             with self._operation("resolve.retrieval"):
@@ -105,7 +122,7 @@ class ResolveQuestion:
                         limit=request.retrieval_limit,
                     )
                 )
-        except (ValueError, RuntimeError, OSError) as exc:
+        except Exception as exc:
             spans.append(
                 TraceSpan(
                     name="resolve.retrieval",
@@ -113,7 +130,6 @@ class ResolveQuestion:
                     attributes={"error_type": type(exc).__name__},
                 )
             )
-            self._fail_trace(trace_id, request, spans)
             raise
         spans.append(
             TraceSpan(
@@ -137,7 +153,8 @@ class ResolveQuestion:
             )
         )
 
-        gate = apply_retrieval_gate(results, threshold=request.retrieval_threshold)
+        with self._operation("resolve.retrieval_gate"):
+            gate = apply_retrieval_gate(results, threshold=request.retrieval_threshold)
         spans.append(
             TraceSpan(
                 name="resolve.retrieval_gate",
@@ -156,14 +173,14 @@ class ResolveQuestion:
                 outcome=ResolveOutcome.RETRIEVAL_ABSTAINED,
                 abstention_reason=gate.reason,
             )
-            self._finish_trace(trace_id, request, result, spans)
             return result
 
-        evidence_set = evidence_set_from_retrieval(
-            evidence_set_id=f"evidence_{trace_id}",
-            query=request.query,
-            results=results,
-        )
+        with self._operation("resolve.evidence_set"):
+            evidence_set = evidence_set_from_retrieval(
+                evidence_set_id=f"evidence_{trace_id}",
+                query=request.query,
+                results=results,
+            )
         spans.append(
             TraceSpan(
                 name="resolve.evidence_set",
@@ -179,7 +196,7 @@ class ResolveQuestion:
         try:
             with self._operation("resolve.sufficiency"):
                 judged = self._sufficiency_judge.judge(evidence_set)
-        except (ValueError, RuntimeError, OSError) as exc:
+        except Exception as exc:
             spans.append(
                 TraceSpan(
                     name="resolve.sufficiency",
@@ -187,7 +204,6 @@ class ResolveQuestion:
                     attributes={"error_type": type(exc).__name__},
                 )
             )
-            self._fail_trace(trace_id, request, spans)
             raise
         decision = judged.decision
         spans.append(
@@ -216,7 +232,6 @@ class ResolveQuestion:
                 sufficiency=decision,
                 abstention_reason=decision.failure_type.value,
             )
-            self._finish_trace(trace_id, request, result, spans)
             return result
 
         try:
@@ -230,9 +245,8 @@ class ResolveQuestion:
                     attributes={"error_type": type(exc).__name__},
                 )
             )
-            self._fail_trace(trace_id, request, spans)
             raise
-        except (ValueError, RuntimeError, OSError) as exc:
+        except Exception as exc:
             spans.append(
                 TraceSpan(
                     name="resolve.generation",
@@ -240,7 +254,6 @@ class ResolveQuestion:
                     attributes={"error_type": type(exc).__name__},
                 )
             )
-            self._fail_trace(trace_id, request, spans)
             raise
         spans.append(
             TraceSpan(
@@ -276,36 +289,30 @@ class ResolveQuestion:
             sufficiency=decision,
             answer=generated.answer,
         )
-        self._finish_trace(trace_id, request, result, spans)
         return result
 
-    def _fail_trace(
+    def _finalize_trace(
         self,
         trace_id: str,
         request: RuntimeRequest,
         spans: list[TraceSpan],
+        outcome: str,
+        started: float,
     ) -> None:
-        self._trace_sink.write(
-            RuntimeTrace(
-                trace_id=trace_id,
-                request_id=request.request_id,
-                outcome="RUNTIME_FAILED",
-                spans=tuple(spans),
-            )
+        root = spans[0]
+        spans[0] = TraceSpan(
+            name=root.name,
+            status="ERROR" if outcome == "RUNTIME_FAILED" else "OK",
+            attributes={
+                **root.attributes,
+                "latency_ms": round((perf_counter() - started) * 1000, 3),
+            },
         )
-
-    def _finish_trace(
-        self,
-        trace_id: str,
-        request: RuntimeRequest,
-        result: ResolveResult,
-        spans: list[TraceSpan],
-    ) -> None:
         self._trace_sink.write(
             RuntimeTrace(
                 trace_id=trace_id,
                 request_id=request.request_id,
-                outcome=result.outcome.value,
+                outcome=outcome,
                 spans=tuple(spans),
-            )
+            ),
         )

@@ -142,7 +142,7 @@ TROPOS_WEB_HTML = r"""<!doctype html>
       </div>
       <div id="obs-error" class="inline-error"></div>
       <div class="summary-grid">
-        <div class="metric"><div class="metric-label">Traces</div><div id="m-traces" class="metric-value">—</div><div class="metric-note">Persisted local runs</div></div>
+        <div class="metric"><div class="metric-label">Traces</div><div id="m-traces" class="metric-value">—</div><div class="metric-note">Most recent 200 local runs</div></div>
         <div class="metric"><div class="metric-label">Answered</div><div id="m-answered" class="metric-value">—</div><div id="m-rate" class="metric-note">Answer rate —</div></div>
         <div class="metric"><div class="metric-label">Abstained</div><div id="m-abstained" class="metric-value">—</div><div class="metric-note">Retrieval + evidence insufficiency</div></div>
         <div class="metric"><div class="metric-label">Runtime failed</div><div id="m-failed" class="metric-value">—</div><div class="metric-note">Execution failures</div></div>
@@ -153,6 +153,15 @@ TROPOS_WEB_HTML = r"""<!doctype html>
         <div class="card-body">
           <div id="runtime-diagnostics-empty" class="answer-empty" style="padding:18px 8px">Loading runtime identity…</div>
           <div id="runtime-diagnostics" class="diagnostic-grid" hidden></div>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-head"><h2>Live operational metrics</h2><p>Completed operations in this server process, including nested model and embedding calls. Resets on restart; not a historical SLA report.</p><p id="metrics-export">Export configuration: —</p></div>
+        <div class="card-body">
+          <div class="table-wrap"><table class="table"><thead><tr><th>Operation</th><th>Completed</th><th>Failed</th><th>Mean latency</th><th>Max latency</th></tr></thead><tbody id="metrics-operations"></tbody></table></div>
+          <div id="metrics-empty" class="answer-empty">No operations recorded in this process.</div>
+          <h3>Provider token usage</h3><p class="small">Counts reported by successful model calls; unknown reports are not treated as zero. Embedding token usage and cost are not measured.</p>
+          <div class="table-wrap"><table class="table"><thead><tr><th>Model role</th><th>Reported input tokens</th><th>Reported output tokens</th><th>Unknown input reports</th><th>Unknown output reports</th></tr></thead><tbody id="metrics-usage"></tbody></table></div>
         </div>
       </div>
       <div class="obs-layout">
@@ -211,8 +220,34 @@ TROPOS_WEB_HTML = r"""<!doctype html>
   el('open-observability').onclick=()=>{activate('observability');if(state.traceId)setTimeout(()=>loadTrace(state.traceId),150);};
 
   el('refresh-observability').onclick=()=>loadObservability();el('trace-filter').onchange=()=>renderTraceRows();
-  async function loadObservability(){clearError('obs-error');try{const [data,diagnostics]=await Promise.all([api('/api/observability'),api('/api/runtime-diagnostics')]);state.observability=data;state.diagnostics=diagnostics;renderObservability(data);renderRuntimeDiagnostics(diagnostics);}catch(error){renderError('obs-error','Observability unavailable',error,()=>loadObservability());}}
+  async function loadObservability(){clearError('obs-error');try{const [data,diagnostics,metrics]=await Promise.all([api('/api/observability'),api('/api/runtime-diagnostics'),api('/api/metrics')]);state.observability=data;state.diagnostics=diagnostics;renderObservability(data);renderRuntimeDiagnostics(diagnostics);renderProcessMetrics(metrics);}catch(error){renderError('obs-error','Observability unavailable',error,()=>loadObservability());}}
   function renderObservability(data){const s=data.summary||{};el('m-traces').textContent=s.trace_count??0;el('m-answered').textContent=s.answered??0;el('m-abstained').textContent=s.abstained??0;el('m-failed').textContent=s.failed??0;el('m-rate').textContent='Answer rate '+(s.answer_rate==null?'—':Math.round(s.answer_rate*100)+'%');el('m-latency').textContent=s.average_model_latency_ms==null?'—':Math.round(s.average_model_latency_ms)+' ms';el('m-tokens').textContent='Tokens '+(s.input_tokens??0)+' in / '+(s.output_tokens??0)+' out · Cost not captured';renderTraceRows();}
+  function renderProcessMetrics(data){
+    const ops=new Map(),usage=new Map();
+    for(const series of data.series||[]){
+      const labels=series.labels||{};
+      if(series.name==='tropos.operation.count'||series.name==='tropos.operation.duration'){
+        const op=ops.get(labels.operation)||{count:0,errors:0,measured:0,sum:0,max:null};
+        if(series.name==='tropos.operation.count'){op.count+=series.value;if(labels.status==='error')op.errors+=series.value;}
+        else{op.measured+=series.count;op.sum+=series.sum||0;if(series.max!=null)op.max=Math.max(op.max??0,series.max);}
+        ops.set(labels.operation,op);
+      }
+      if(series.name==='tropos.model.tokens'||series.name==='tropos.model.usage_reports'){
+        const role=usage.get(labels.role)||{input:null,output:null,unknownInput:0,unknownOutput:0};
+        if(series.name==='tropos.model.tokens'&&(labels.direction==='input'||labels.direction==='output'))role[labels.direction]=(role[labels.direction]??0)+series.value;
+        if(series.name==='tropos.model.usage_reports'&&labels.availability==='unknown'){
+          if(labels.direction==='input')role.unknownInput+=series.value;
+          if(labels.direction==='output')role.unknownOutput+=series.value;
+        }
+        usage.set(labels.role,role);
+      }
+    }
+    const ms=n=>n==null?'—':n.toFixed(1)+' ms';
+    el('metrics-export').textContent='Network export configured: '+(data.export_mode||'off')+' · delivery not verified';
+    el('metrics-empty').style.display=ops.size?'none':'block';
+    el('metrics-operations').innerHTML=[...ops.entries()].sort().map(([name,o])=>'<tr><td>'+esc(name)+'</td><td>'+esc(o.count)+'</td><td>'+esc(o.errors)+'</td><td>'+esc(ms(o.measured?o.sum/o.measured:null))+'</td><td>'+esc(ms(o.max))+'</td></tr>').join('');
+    el('metrics-usage').innerHTML=[...usage.entries()].sort().map(([name,u])=>'<tr><td>'+esc(name)+'</td><td>'+esc(u.input??'—')+'</td><td>'+esc(u.output??'—')+'</td><td>'+esc(u.unknownInput)+'</td><td>'+esc(u.unknownOutput)+'</td></tr>').join('');
+  }
   function diagnosticValue(value){return value===null||value===undefined||value===''?'Not available':String(value);}
   function renderRuntimeDiagnostics(data){el('runtime-diagnostics-empty').hidden=true;el('runtime-diagnostics').hidden=false;const build=data.build||{},python=data.python||{},ingestion=data.ingestion||{},storage=data.storage||{},retrieval=data.retrieval||{},model=data.model||{};const groups=[
     ['Build',[['Git commit',build.git_commit],['Git branch',build.git_branch],['Repository',build.repository_root]]],

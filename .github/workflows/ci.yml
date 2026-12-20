@@ -84,3 +84,41 @@ jobs:
         run: uv run --no-sync python -c "import pathlib, subprocess; wheels=list(pathlib.Path('dist').glob('*.whl')); assert len(wheels)==1; subprocess.run(['uv','pip','install','--no-deps',str(wheels[0])], check=True)"
       - name: Smoke test the installed artifact
         run: uv run --no-sync python ../../scripts/smoke_local_deployment.py --require-wheel
+
+  otlp-collector-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - name: Install locked runtime
+        working-directory: apps/api
+        run: |
+          uv python install 3.14.7
+          uv sync --locked --no-dev
+      - name: Start local Collector
+        run: docker compose -f infra/observability/compose.yaml up -d
+      - name: Send real synthetic OTLP signals
+        working-directory: apps/api
+        run: uv run --locked --no-dev python ../../scripts/smoke_otel_collector.py
+      - name: Verify Collector received all signals
+        shell: bash
+        run: |
+          for attempt in {1..30}; do
+            docker compose -f infra/observability/compose.yaml logs --no-color collector > /tmp/tropos-collector.log
+            if grep -Fq 'resolve.request' /tmp/tropos-collector.log &&
+               grep -Fq 'tropos.operation.count' /tmp/tropos-collector.log &&
+               grep -Fq 'tropos.resolve.completed' /tmp/tropos-collector.log; then
+              echo "Collector received traces, metrics and logs"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/tropos-collector.log
+          exit 1
+      - name: Stop local Collector
+        if: always()
+        run: docker compose -f infra/observability/compose.yaml down -v

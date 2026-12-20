@@ -22,6 +22,7 @@ class OpenTelemetryLiveSpanRecorder:
             name,
             attributes={"tropos.mapping_mode": "live"},
             record_exception=False,
+            set_status_on_exception=False,
         ) as current:
             try:
                 yield

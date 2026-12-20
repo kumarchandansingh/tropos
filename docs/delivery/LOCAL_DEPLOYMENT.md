@@ -77,3 +77,27 @@ uv run --locked python ../../scripts/smoke_local_deployment.py
 ```
 
 A passing smoke establishes the local runtime and its persistence boundary, not hosted deployment, model output quality, enterprise authentication, or end-to-end observability. Workstation acceptance additionally requires the operator to run the launcher and any relevant optional provider checks on their own machine.
+
+## Operational telemetry acceptance (OBS-103A)
+
+The optional three-signal OpenTelemetry runtime is independently tested without
+workstation access. The default deployment still starts without a Collector:
+the current process metrics are available through `GET /api/metrics` and the
+Observability UI; historical decision traces remain in the local JSONL file.
+
+When Docker is available, the existing loopback Collector can receive all three
+signals. The [runtime observability runbook](../architecture/RUNTIME_OBSERVABILITY.md)
+describes `TROPOS_OTEL_OTLP_BASE_URL`, signal contracts and local verification
+commands. Network export is off unless explicitly configured.
+
+The CI acceptance chain now also requires:
+
+- the real OTLP wire integration test within the API-quality job;
+- both installed-wheel deployment smoke jobs with the locked OTLP dependency;
+- the separate `otlp-collector-smoke` Ubuntu job, starting the pinned Collector,
+  emitting synthetic signals, verifying trace/metric/log receipt, and stopping
+  the container even if the gate fails.
+
+No actual laptop, model API credential, personal corpus, hosted observability
+backend or cloud infrastructure is required for these checks. They do not close
+PLAT-100 workstation acceptance or validate live provider connectivity.

@@ -16,3 +16,12 @@ service:
       receivers: [otlp]
       processors: [batch]
       exporters: [debug]
+
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
