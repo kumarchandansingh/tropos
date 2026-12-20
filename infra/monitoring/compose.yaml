@@ -1,0 +1,99 @@
+# OBS-103B: optional single-host monitoring profile. All published ports are loopback.
+# Stop the debug-only Collector before starting this stack (both use port 4318).
+name: tropos-monitoring
+services:
+  storage-init:
+    image: busybox:1.37.0
+    user: "0:0"
+    command: ["sh", "-ec", "chown 10001:10001 /tempo /loki; chown 65534:65534 /prometheus; chown 472:472 /grafana"]
+    volumes:
+      - tempo-data:/tempo
+      - loki-data:/loki
+      - prometheus-data:/prometheus
+      - grafana-data:/grafana
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.137.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    stop_grace_period: 30s
+  prometheus:
+    image: prom/prometheus:v3.5.2
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+      - --web.enable-otlp-receiver
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+  tempo:
+    image: grafana/tempo:2.8.2
+    user: "10001:10001"
+    command: ["-target=all", "-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+    stop_grace_period: 60s
+  loki:
+    image: grafana/loki:3.5.12
+    user: "10001:10001"
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./loki.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/var/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+    stop_grace_period: 60s
+  grafana:
+    image: grafana/grafana:12.3.6
+    user: "472:472"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${TROPOS_GRAFANA_ADMIN_PASSWORD:?Set a local Grafana admin password}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+      tempo:
+        condition: service_started
+      loki:
+        condition: service_started
+volumes:
+  tempo-data:
+  loki-data:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,581 @@
+{
+  "id": null,
+  "uid": "tropos-operations",
+  "title": "Tropos · Runtime operations",
+  "tags": [
+    "tropos",
+    "observability",
+    "development"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "editable": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Resolve completions · last 5m",
+      "description": "Observed completions, not HTTP arrivals. No data means no usable samples.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "tropos:resolve_completed:5m",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 2,
+      "title": "Technical success · target 99%",
+      "description": "Safe abstention counts as technically successful. Failure includes runtime exceptions. Not model answer quality.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "tropos:resolve_success_ratio:5m",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.99
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 3,
+      "title": "Within 5s · target 95%",
+      "description": "Share of completed Resolve operations at or below five seconds; includes failed attempts.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "tropos:resolve_fast_ratio:5m",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "Resolve p95 duration",
+      "description": "Approximate p95 from histogram buckets; not the browser round trip. Sparse samples may be unavailable.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tropos_operation_duration_milliseconds_bucket{operation=\"resolve.request\"}[5m])))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "Resolve technical success and latency ratios",
+      "description": "Rolling five-minute indicators. Targets are provisional local thresholds.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "tropos:resolve_success_ratio:5m",
+          "legendFormat": "Technical success"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "tropos:resolve_fast_ratio:5m",
+          "legendFormat": "Within 5s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Operation attempt rate",
+      "description": "Nested operations overlap; filter or inspect operation-specific throughput.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "sum by (operation,status) (rate(tropos_operation_total[5m]))",
+          "legendFormat": "{{operation}} · {{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Operation latency p95",
+      "description": "Approximate histogram quantile, broken down by operation.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by (le,operation) (rate(tropos_operation_duration_milliseconds_bucket[5m])))",
+          "legendFormat": "{{operation}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Resolve outcome count rate",
+      "description": "Persisted functional decision outcomes. Abstention is separate from technical failure.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 11,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "sum by (outcome) (rate(tropos_resolve_outcomes_total[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "Reported token rate",
+      "description": "Only reported token counts; not charges or estimated cost.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "sum by (role,direction) (rate(tropos_model_tokens_total[5m]))",
+          "legendFormat": "{{role}} · {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Unknown usage reports",
+      "description": "Missing usage observations per second; unknown is not zero tokens.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "sum by (role,direction) (rate(tropos_model_usage_reports_total{availability=\"unknown\"}[5m]))",
+          "legendFormat": "{{role}} · {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Monitoring component health",
+      "description": "Scrape health for Collector, Prometheus, Tempo and Loki; not Tropos availability.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "up{job=\"monitoring-components\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Firing alerts",
+      "description": "Prometheus firing alert states. No series means no firing alert, not proof of application health.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tropos-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tropos-prometheus"
+          },
+          "expr": "ALERTS{alertname=~\"Tropos.*\",alertstate=\"firing\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 13,
+      "title": "Correlated operational events",
+      "description": "Structured events from Loki. Open trace ID links in Explore to inspect Tempo spans. No raw application content.",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "tropos-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "tropos-loki"
+          },
+          "expr": "{service_name=\"tropos-api\"}",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      }
+    }
+  ],
+  "links": [
+    {
+      "title": "Prometheus alert states",
+      "type": "link",
+      "url": "http://127.0.0.1:9090/alerts",
+      "targetBlank": true
+    },
+    {
+      "title": "Tempo and Loki Explore",
+      "type": "link",
+      "url": "/explore",
+      "targetBlank": true
+    }
+  ]
+}

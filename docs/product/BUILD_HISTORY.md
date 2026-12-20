@@ -169,3 +169,7 @@ Durable architecture choices belong in an ADR. Capability-specific mechanics bel
 ## OBS-103A — Operational telemetry baseline
 
 Process-owned OpenTelemetry runtime adds real operation counters and duration histograms, provider token-usage coverage, structured correlation events, local process metrics and a three-signal Collector smoke. The PLAT-100 package baseline is the code dependency; workstation acceptance remains open. The synthetic wire acceptance is separate from hosted monitoring, real-provider connectivity, cost estimation and AI-quality evaluation. See [runtime observability](../architecture/RUNTIME_OBSERVABILITY.md) for contracts and acceptance.
+
+## OBS-103B — Durable local monitoring profile
+
+Extends OBS-103A with optional persistent Prometheus, Tempo and Loki stores, Grafana historical operations dashboard and log-to-trace correlation, explicit retention settings, and provisional recording/alert rules. The branch includes a container recreation smoke and deterministic alert fixtures. CI/merge and workstation acceptance remain separate; no hosted monitoring or SLA claim. See [monitoring architecture](../architecture/OBSERVABILITY_MONITORING.md).

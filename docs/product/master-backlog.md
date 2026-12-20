@@ -75,7 +75,7 @@ Sprint 1 is complete. Governed evidence plus typed intake can produce a troubles
 | OBS-101 | P1 | Add vendor-neutral trace/eval sink contracts and OpenTelemetry instrumentation boundary | 5 | QE-101 |
 | OBS-102 | P1 | Add LangSmith adapter for experiments/traces without domain coupling | 5 | OBS-101, QE-103 |
 | OBS-103A | P1 | Process-owned OpenTelemetry traces, metrics and structured events; local operational metrics and three-signal Collector smoke | 5 | OBS-101A/B, OBS-102A, PLAT-100 package baseline; physical workstation acceptance tracked separately |
-| OBS-103B | P1 | Durable operational backend, dashboards, retention, SLOs and alerts | 5 | OBS-103A and backend decision |
+| OBS-103B | P1 | Durable local operational backend, dashboards, retention, provisional SLOs and alerts; implementation on delivery branch, CI/merge and workstation acceptance separate | 5 | OBS-103A and local backend decision |
 | OBS-104 | P1 | Versioned rate card, usage coverage and attributable estimated model cost | 5 | OBS-103A, verified provider billing semantics |
 
 ### Sprint 2 delivery status

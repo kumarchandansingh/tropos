@@ -49,7 +49,7 @@ flowchart TB
 | Generic eval contracts | Implemented | Vendor-neutral dataset/case/run/score vocabulary |
 | Hosted API/UI | Planned | No production product surface yet |
 | Postgres production persistence | Planned | SQLite remains the local/test baseline |
-| Local operational observability | Implemented baseline | Live spans, process metrics and structured OTLP events; see [runtime observability](../architecture/RUNTIME_OBSERVABILITY.md) |
+| Local operational observability | Implemented baseline | Live spans, process metrics, structured OTLP events and optional [durable local monitoring](../architecture/OBSERVABILITY_MONITORING.md); physical workstation acceptance remains pending |
 | Hosted observability backend | Planned | LangSmith/Langfuse/Phoenix remain adapter choices |
 
 ## Capability portfolio
