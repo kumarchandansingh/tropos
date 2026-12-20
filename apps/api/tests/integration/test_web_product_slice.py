@@ -561,3 +561,40 @@ def test_local_web_rejects_non_loopback_bind(tmp_path: Path) -> None:
         assert "only binds" in str(exc)
     else:
         raise AssertionError("non-loopback bind must be rejected")
+
+
+def test_web_local_readiness_detects_missing_trace_without_model_calls(tmp_path: Path) -> None:
+    server, base, thread = _start_server(tmp_path)
+    try:
+        status, health = _read_json(Request(base + "/api/health"))
+        assert status == 200
+        assert health["status"] == "alive"
+        status, ready = _read_json(Request(base + "/api/ready"))
+        assert status == 200
+        assert ready["status"] == "ready"
+        assert ready["provider_connectivity"] == "not_checked"
+        (tmp_path / "traces.jsonl").unlink()
+        try:
+            urlopen(base + "/api/ready", timeout=3)
+        except HTTPError as exc:
+            assert exc.code == 503
+            payload = json.loads(exc.read())
+            assert payload["checks"]["trace_sink"] is False
+        else:
+            raise AssertionError("missing trace sink must report not ready")
+        status, _ = _read_json(Request(base + "/api/health"))
+        assert status == 200
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+        server.server_close()
+
+
+def test_web_startup_rejects_same_database_and_trace_path(tmp_path: Path) -> None:
+    path = tmp_path / "tropos.db"
+    try:
+        build_server(port=0, database_path=path, trace_path=path)
+    except ValueError as exc:
+        assert "different paths" in str(exc)
+    else:
+        raise AssertionError("database and trace paths must not overlap")

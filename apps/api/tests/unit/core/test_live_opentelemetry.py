@@ -4,6 +4,7 @@ import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import StatusCode
 
 from tropos.capabilities.resolve.application.evaluate_evidence_sufficiency import JudgedSufficiency
@@ -44,7 +45,7 @@ def _runtime(
     retriever: EmptyRetriever | FailingRetriever,
 ) -> tuple[ResolveQuestion, InMemoryTraceSink, InMemorySpanExporter]:
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
+    provider = TracerProvider(sampler=ALWAYS_ON)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     sink = InMemoryTraceSink()
     runtime = ResolveQuestion(

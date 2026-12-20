@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import secrets
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -117,7 +119,7 @@ def _database_diagnostics(
         return payload
 
     try:
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection:
             payload["knowledge_count"] = int(
                 connection.execute("SELECT COUNT(*) FROM knowledge_state").fetchone()[0]
             )
@@ -553,6 +555,56 @@ def _coerce_resolve_request(
     )
 
 
+def _local_readiness(database: Path, trace_file: Path) -> tuple[HTTPStatus, dict[str, object]]:
+    """Check local storage and configuration without calling any model provider."""
+
+    checks = {
+        "canonical_store": False,
+        "lexical_index": False,
+        "trace_sink": trace_file.is_file() and os.access(trace_file, os.W_OK),
+        "configuration": False,
+    }
+    # Read-only mode prevents a readiness probe from recreating a deleted database.
+    try:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            conn.execute("SELECT knowledge_id FROM knowledge_state LIMIT 1").fetchone()
+            checks["canonical_store"] = os.access(database, os.W_OK)
+            conn.execute(
+                "SELECT rowid FROM knowledge_chunks_fts WHERE knowledge_chunks_fts MATCH ?",
+                ("troposreadinessprobe",),
+            ).fetchone()
+            checks["lexical_index"] = True
+    except OSError, sqlite3.DatabaseError:
+        pass
+
+    model_configured = False
+    embedding_configured = False
+    try:
+        llm = load_llm_runtime_settings()
+        embedding = load_embedding_runtime_settings()
+        checks["configuration"] = llm.provider == "groq" and embedding.provider in {
+            "openai",
+            "ollama",
+        }
+        model_configured = llm.provider == "groq" and llm.configured
+        embedding_configured = embedding.provider in {"openai", "ollama"} and embedding.configured
+    except ValueError:
+        pass
+
+    ready = all(checks.values())
+    return (
+        HTTPStatus.OK if ready else HTTPStatus.SERVICE_UNAVAILABLE,
+        {
+            "status": "ready" if ready else "not_ready",
+            "scope": "local_runtime",
+            "checks": checks,
+            "model_configured": model_configured,
+            "embedding_configured": embedding_configured,
+            "provider_connectivity": "not_checked",
+        },
+    )
+
+
 class TroposThreadingHTTPServer(ThreadingHTTPServer):
     """Typed local-only HTTP server carrying the process session token."""
 
@@ -571,7 +623,18 @@ def build_server(
         raise ValueError("Tropos local web only binds to 127.0.0.1 or localhost")
     database = (database_path or Path(".tropos/tropos.db")).expanduser().resolve()
     trace_file = (trace_path or Path(".tropos/traces.jsonl")).expanduser().resolve()
-    database.parent.mkdir(parents=True, exist_ok=True)
+    if database == trace_file:
+        raise ValueError("Database and trace file must use different paths.")
+    # Initialize the local store before reporting readiness. Existing data is retained.
+    try:
+        database.parent.mkdir(parents=True, exist_ok=True)
+        trace_file.parent.mkdir(parents=True, exist_ok=True)
+        SQLiteIngestionStore(database)
+        SQLiteFtsKnowledgeRetriever(database)
+        with trace_file.open("a", encoding="utf-8"):
+            pass
+    except (OSError, sqlite3.DatabaseError, RuntimeError) as exc:
+        raise RuntimeError("Unable to initialize the local database or trace sink.") from exc
     request_token = session_token or secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -686,19 +749,33 @@ def build_server(
                 self._send_html(TROPOS_WEB_HTML)
                 return
             if parsed.path == "/api/health":
-                settings = load_llm_runtime_settings()
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "status": "ready",
+                # Liveness and configuration metadata are not a model connectivity test.
+                try:
+                    settings = load_llm_runtime_settings()
+                    embedding = load_embedding_runtime_settings()
+                    payload: dict[str, object] = {
+                        "status": "alive",
                         "provider": settings.provider,
                         "model": settings.model,
                         "model_configured": settings.configured,
                         "retrieval": "sqlite-fts5-bm25-v1",
                         "retrieval_strategies": [strategy.value for strategy in RetrievalStrategy],
-                        "embedding_configured": load_embedding_runtime_settings().configured,
-                    },
-                )
+                        "embedding_configured": embedding.configured,
+                        "provider_connectivity": "not_checked",
+                    }
+                except ValueError:
+                    payload = {
+                        "status": "alive",
+                        "configuration": "invalid",
+                        "model_configured": False,
+                        "embedding_configured": False,
+                        "provider_connectivity": "not_checked",
+                    }
+                self._send_json(HTTPStatus.OK, payload)
+                return
+            if parsed.path == "/api/ready":
+                status, payload = _local_readiness(database, trace_file)
+                self._send_json(status, payload)
                 return
             if parsed.path == "/api/observability":
                 self._send_json(HTTPStatus.OK, _observability_payload(trace_file))
@@ -885,13 +962,19 @@ def build_server(
     return server
 
 
-def serve(*, host: str = "127.0.0.1", port: int = 8000) -> None:
-    """Run the local Tropos web application."""
+def serve(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    database_path: Path | None = None,
+    trace_path: Path | None = None,
+) -> None:
+    """Run the local Tropos web application in the foreground."""
 
-    server = build_server(host=host, port=port)
-    print(f"Tropos web UI: http://{host}:{port}")
-    print(f"Tropos local session token: {server.tropos_session_token}")
-    print("Local request protection: Host + Origin + session-token checks enabled")
+    server = build_server(host=host, port=port, database_path=database_path, trace_path=trace_path)
+    bound_host, bound_port = cast(tuple[str, int], server.server_address)
+    print(f"Tropos web UI: http://{bound_host}:{bound_port}", flush=True)
+    print("Local request protection: Host + Origin + session-token checks enabled", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
