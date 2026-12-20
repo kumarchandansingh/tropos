@@ -210,3 +210,7 @@ durable telemetry backend. A chosen long-term backend, Grafana/Splunk dashboards
 retention, alert policies, production SLOs, cost attribution and LangSmith
 quality experiments are separate follow-up builds. Do not claim those or
 workstation/provider acceptance from the synthetic tests.
+
+## OBS-103B — persistent local backend
+
+The optional monitoring profile adds Prometheus metrics, Tempo traces, Loki logs, Grafana provisioning, named-volume storage and provisional SLO/persistence acceptance. See [monitoring architecture and code walkthrough](OBSERVABILITY_MONITORING.md). This does not change the authoritative JSONL decision record or enable hosted monitoring, external notifications or cost calculation.

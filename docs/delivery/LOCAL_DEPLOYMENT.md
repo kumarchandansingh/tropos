@@ -101,3 +101,25 @@ The CI acceptance chain now also requires:
 No actual laptop, model API credential, personal corpus, hosted observability
 backend or cloud infrastructure is required for these checks. They do not close
 PLAT-100 workstation acceptance or validate live provider connectivity.
+
+## Optional durable operations monitoring (OBS-103B)
+
+Requires Docker Compose; independent of the application DB and real model credentials. Stop the earlier debug-only Collector if running (same port 4318):
+
+```powershell
+docker compose -f infra/observability/compose.yaml down
+# PowerShell 7: choose a strong local-only password, never commit it.
+$env:TROPOS_GRAFANA_ADMIN_PASSWORD = Read-Host -MaskInput "Grafana admin password"
+docker compose -f infra/monitoring/compose.yaml up -d
+docker compose -f infra/monitoring/compose.yaml ps
+```
+
+On Bash set the variable privately using `read -rsp "Grafana password: " TROPOS_GRAFANA_ADMIN_PASSWORD; export TROPOS_GRAFANA_ADMIN_PASSWORD`. Grafana initializes the admin password on first startup; subsequent Compose launches do not reset an existing Grafana database password.
+
+Configure `TROPOS_OTEL_OTLP_BASE_URL=http://127.0.0.1:4318` in the Tropos local environment and restart the app. Do not set the legacy traces-only endpoint simultaneously. Open http://127.0.0.1:3000, sign in as admin, then open Tropos / Runtime operations. Prometheus at http://127.0.0.1:9090/alerts exposes alert state. Explore traces and correlated logs via Grafana. No live request means no live request metrics; allow multiple export intervals before interpreting rolling rate data.
+
+```powershell
+docker compose -f infra/monitoring/compose.yaml down
+```
+
+This preserves named volumes; **do not add -v unless you intentionally want to delete all monitoring data**. The new CI job `monitoring-backend-smoke` validates real synthetic transport, SLO rule fixtures and re-querying preserved signals after container recreation. Physical workstation acceptance and representative load/resource sizing remain pending; the application can run with monitoring disabled. See [monitoring architecture and code walkthrough](../architecture/OBSERVABILITY_MONITORING.md).

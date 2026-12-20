@@ -122,3 +122,47 @@ jobs:
       - name: Stop local Collector
         if: always()
         run: docker compose -f infra/observability/compose.yaml down -v
+
+  monitoring-backend-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Disposable isolated CI credential, not a workstation or production password.
+      TROPOS_GRAFANA_ADMIN_PASSWORD: tropos-ci-local-smoke-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - name: Install locked runtime
+        working-directory: apps/api
+        run: |
+          uv python install 3.14.7
+          uv sync --locked --no-dev
+      - name: Validate Compose and evaluate SLO rule fixtures
+        run: |
+          docker compose -f infra/monitoring/compose.yaml config --quiet
+          docker compose -f infra/monitoring/compose.yaml run --rm --no-deps --entrypoint /bin/promtool prometheus check config /etc/prometheus/prometheus.yml
+          docker compose -f infra/monitoring/compose.yaml run --rm --no-deps --entrypoint /bin/promtool prometheus test rules /etc/prometheus/rules.test.yml
+      - name: Start durable monitoring stack
+        run: docker compose -f infra/monitoring/compose.yaml up -d
+      - name: Emit synthetic three-signal telemetry
+        working-directory: apps/api
+        run: uv run --locked --no-dev python ../../scripts/smoke_monitoring.py emit /tmp/tropos-monitoring-marker.json
+      - name: Query stored signals and provisioned dashboard
+        working-directory: apps/api
+        run: uv run --locked --no-dev python ../../scripts/smoke_monitoring.py verify /tmp/tropos-monitoring-marker.json
+      - name: Recreate monitoring containers preserving named volumes
+        run: |
+          docker compose -f infra/monitoring/compose.yaml down
+          docker compose -f infra/monitoring/compose.yaml up -d
+      - name: Query the same data without re-emitting
+        working-directory: apps/api
+        run: uv run --locked --no-dev python ../../scripts/smoke_monitoring.py verify /tmp/tropos-monitoring-marker.json
+      - name: Diagnostics on failure
+        if: failure()
+        run: docker compose -f infra/monitoring/compose.yaml logs --no-color --tail=100
+      - name: Remove isolated CI stack and test data
+        if: always()
+        run: docker compose -f infra/monitoring/compose.yaml down -v

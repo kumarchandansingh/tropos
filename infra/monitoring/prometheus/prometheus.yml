@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+# The local service sends cumulative OTLP metrics; instance identity prevents resets
+# from different Tropos processes being treated as a single counter.
+otlp:
+  promote_resource_attributes: [service.name, service.instance.id]
+rule_files:
+  - /etc/prometheus/rules.yml
+scrape_configs:
+  - job_name: monitoring-components
+    static_configs:
+      - targets: ["collector:8888", "prometheus:9090", "tempo:3200", "loki:3100"]
