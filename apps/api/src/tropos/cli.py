@@ -221,7 +221,21 @@ def _build_parser() -> argparse.ArgumentParser:
 
     web = commands.add_parser("web", help="Run the local Tropos product UI")
     web.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    web.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+    web.add_argument(
+        "--port", type=int, default=8000, help="Bind port (default: 8000; 0 for ephemeral)"
+    )
+    web.add_argument(
+        "--database",
+        type=Path,
+        default=Path(".tropos/tropos.db"),
+        help="Persistent SQLite runtime database (default: .tropos/tropos.db)",
+    )
+    web.add_argument(
+        "--trace-file",
+        type=Path,
+        default=Path(".tropos/traces.jsonl"),
+        help="Persistent JSONL trace sink (default: .tropos/traces.jsonl)",
+    )
 
     models = commands.add_parser("models", help="Inspect and test configured model runtime")
     model_commands = models.add_subparsers(dest="models_command", required=True)
@@ -355,9 +369,14 @@ def main() -> int:
         if arguments.command == "web":
             from tropos.web import serve
 
-            if not 1 <= arguments.port <= 65535:
-                raise ValueError("port must be between 1 and 65535")
-            serve(host=arguments.host, port=arguments.port)
+            if not 0 <= arguments.port <= 65535:
+                raise ValueError("port must be between 0 and 65535")
+            serve(
+                host=arguments.host,
+                port=arguments.port,
+                database_path=arguments.database,
+                trace_path=arguments.trace_file,
+            )
             return 0
 
         if arguments.command == "models" and arguments.models_command == "test":

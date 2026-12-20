@@ -4,7 +4,7 @@ Tropos separates source-control branches from runtime environments. A branch ide
 
 ## Current state
 
-Only local development and GitHub Actions CI exist today.
+Only local development and GitHub Actions CI exist today. The [local deployment runbook](LOCAL_DEPLOYMENT.md) defines the locked foreground runtime, persistent SQLite/JSONL paths, readiness checks, and installed-wheel smoke acceptance. Preview and hosted deployment remain separate future work.
 
 ```mermaid
 flowchart LR

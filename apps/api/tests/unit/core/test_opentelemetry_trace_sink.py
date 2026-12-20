@@ -3,6 +3,7 @@ from __future__ import annotations
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import StatusCode
 
 from tropos.core.adapters.observability.opentelemetry import OpenTelemetryTraceSink
@@ -11,7 +12,7 @@ from tropos.core.application.observability.trace import RuntimeTrace, TraceSpan
 
 def _exporter_and_sink() -> tuple[InMemorySpanExporter, OpenTelemetryTraceSink]:
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
+    provider = TracerProvider(sampler=ALWAYS_ON)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     return exporter, OpenTelemetryTraceSink(provider.get_tracer("tropos.tests"))
 

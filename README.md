@@ -101,6 +101,10 @@ See the [evaluation product model](docs/architecture/EVALUATION_MODEL.md), [eval
 └── .github/
 ```
 
+## Run locally
+
+Run the locked local application on Windows or Linux using the [local deployment runbook](docs/delivery/LOCAL_DEPLOYMENT.md). The loopback UI, SQLite persistence, lexical retrieval and local tracing do not require cloud infrastructure or model credentials. Optional Ollama embeddings and Groq generation are configured separately.
+
 ## Development
 
 The API package requires Python 3.14 and uses `uv`, Ruff, mypy, and pytest.

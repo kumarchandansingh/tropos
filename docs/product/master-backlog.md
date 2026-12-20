@@ -103,6 +103,7 @@ Tropos can compare baseline and candidate configurations case-by-case with expli
 
 | ID | Priority | Story | SP | Dependencies |
 |---|---|---|---:|---|
+| PLAT-100 | P0 | Reproducible local deployment: locked runtime, stable data paths, readiness and cross-platform installed-wheel smoke | 3 | [Local deployment](../delivery/LOCAL_DEPLOYMENT.md); workstation acceptance pending |
 | PLAT-101 | P1 | Add Postgres repository adapters while retaining SQLite for local/test | 8 | repository ports |
 | PLAT-102 | P1 | Provision Supabase staging and run shared repository contract tests | 5 | PLAT-101 |
 | GOV-101 | P1 | Add Knowledge Article draft → review → approved/published lifecycle | 8 | RES-103 |
